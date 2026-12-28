@@ -79,13 +79,104 @@ class ProductionContract(unittest.TestCase):
         self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', self.commands[0])
         self.assertIn('test "$(git rev-parse --is-shallow-repository)" = "false"', self.commands[0])
         self.assertIn('test "$(hostname -s)" = "q5m-n03"', self.commands[0])
+        self.assertIn('test "$(id -un)" = q5m', self.commands[0])
+        source = '/home/q5m/.local/share/q5m-production-sources/erdos-193'
+        self.assertEqual(self.job['env']['PRODUCTION_SOURCE'], source)
+        self.assertNotIn('/home/q5m/code/', json.dumps(self.job))
         prepare = self.steps[2]['run']
-        self.assertIn('source=/home/q5m/code/erdos-193', prepare)
-        self.assertIn('test -z "$(git -C "$source" status --porcelain)"', prepare)
+        self.assertIn('readonly source="$PRODUCTION_SOURCE"', prepare)
         self.assertIn("'+refs/heads/main:refs/remotes/origin/main'", prepare)
         self.assertIn('rev-parse refs/remotes/origin/main', prepare)
-        for step in self.steps[3:]:
-            self.assertEqual(step['working-directory'], '/home/q5m/code/erdos-193')
+        self.assertNotIn(' clean ', prepare)
+        self.assertNotIn('--force', prepare)
+        for step in self.steps[3:5]:
+            self.assertEqual(step['working-directory'], '${{ env.PRODUCTION_SOURCE }}')
+        self.assertNotIn('working-directory', self.steps[-1])
+
+    def test_prepare_standalone_clone_offline(self):
+        # Execute the workflow with real repositories. Only fetch is redirected
+        # to a local file URL; Git cannot use any network transport in this test.
+        origin = 'https://github.com/q5m-ai/erdos-193'
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            upstream, clone = home / 'upstream', home / 'source'
+            env = dict(HOME=str(home), PATH=os.defpath, GIT_CONFIG_NOSYSTEM='1',
+                       GIT_ALLOW_PROTOCOL='file', UPSTREAM=upstream.as_uri())
+
+            def git(path, *args):
+                return subprocess.check_output(['git', '-C', path, *args], text=True,
+                                               env=env, stderr=subprocess.PIPE, timeout=5).strip()
+
+            def commit(text):
+                (upstream / 'index').write_text(text)
+                git(upstream, 'add', '.')
+                git(upstream, '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
+                    'commit', '-m', text)
+                return git(upstream, 'rev-parse', 'HEAD')
+
+            git(home, 'init', '-b', 'main', upstream)
+            (upstream / '.gitignore').write_text('ignored\n')
+            first = commit('first')
+            git(home, 'clone', upstream.as_uri(), clone)
+            git(clone, 'remote', 'set-url', 'origin', origin)
+            latest = commit('latest')
+            redirect = '''git() {
+                if [[ ${3:-} == fetch ]]; then
+                    command git -c "url.$UPSTREAM.insteadOf=https://github.com/q5m-ai/erdos-193" "$@"
+                else
+                    command git "$@"
+                fi
+            }
+            '''
+
+            def prepare(path=clone, sha=latest, *, accepted=False):
+                result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c',
+                                         redirect + self.steps[2]['run']], cwd=home, text=True,
+                                        env=dict(env, PRODUCTION_SOURCE=str(path), GITHUB_SHA=sha),
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual(git(clone, 'rev-parse', 'HEAD'), latest if accepted else first)
+
+            prepare()  # attached branch
+            git(clone, 'checkout', '--detach')
+            alias = home / 'alias'
+            alias.symlink_to(clone)
+            prepare(alias)
+            shallow = home / 'shallow'
+            git(home, 'clone', '--depth=1', upstream.as_uri(), shallow)
+            git(shallow, 'remote', 'set-url', 'origin', origin)
+            git(shallow, 'checkout', '--detach')
+            prepare(shallow)
+            shared = home / 'shared'
+            git(home, 'clone', '--shared', upstream, shared)
+            git(shared, 'remote', 'set-url', 'origin', origin)
+            git(shared, 'checkout', '--detach')
+            prepare(shared)
+            prepare(home / 'absent')
+            self.assertFalse((home / 'absent').exists())
+            linked = home / 'linked'
+            git(clone, 'worktree', 'add', '--detach', linked)
+            prepare(linked)
+            prepare()  # primary with a linked checkout is also not dedicated
+            git(clone, 'worktree', 'remove', linked)
+            for name in ('untracked', 'ignored', 'index'):
+                with self.subTest(name=name):
+                    unexpected = clone / name
+                    unexpected.write_text('preserve me')
+                    prepare()
+                    self.assertEqual(unexpected.read_text(), 'preserve me')
+                    unexpected.unlink()
+            git(clone, 'restore', 'index')
+            git(clone, 'remote', 'set-url', 'origin', upstream.as_uri())
+            prepare()  # reachable, but wrong origin
+            git(clone, 'remote', 'set-url', 'origin', origin)
+            self.assertEqual(git(clone, 'rev-parse', 'origin/main'), first)
+            prepare(sha=first)  # main moved; fetch must not advance HEAD
+            self.assertEqual(git(clone, 'rev-parse', 'origin/main'), latest)
+            prepare(accepted=True)
+            prepare(accepted=True)  # retry at the same SHA
+            self.assertEqual(git(clone, 'branch', '--show-current'), '')
+            self.assertEqual(git(clone, 'status', '--porcelain', '--ignored'), '')
 
     def test_only_yaml_lifecycle_and_first_deploy_adoption(self):
         expected = [
