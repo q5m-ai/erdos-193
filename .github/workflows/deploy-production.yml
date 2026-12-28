@@ -74,6 +74,8 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: production
+    env:
+      PRODUCTION_SOURCE: /home/q5m/.local/share/q5m-production-sources/erdos-193
     runs-on: [self-hosted, Linux, X64, erdos-193-deploy]
     timeout-minutes: 30
     steps:
@@ -89,37 +91,57 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = "q5m-ai/erdos-193"
           test "$GITHUB_REF" = "refs/heads/main"
-          test "$GITHUB_EVENT_NAME" = "push" -o "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse --is-shallow-repository)" = "false"
           test "$(hostname -s)" = "q5m-n03"
-      - name: Prepare canonical production source
+          test "$(id -un)" = q5m
+      - name: Verify and refresh the dedicated production clone
         shell: bash
         run: |
           set -euo pipefail
-          source=/home/q5m/code/erdos-193
-          test "$(stat -c %U "$source")" = "q5m"
+          readonly source="$PRODUCTION_SOURCE"
+          # Never follow a compatibility link, share development Git state, or
+          # create/clean a checkout as a side effect of a release.
+          test "$(realpath -e -- "$source")" = "$source"
+          test -O "$source"
+          test -d "$source/.git"
+          test ! -L "$source/.git"
+          test -O "$source/.git"
+          test ! -e "$source/.git/objects/info/alternates"
+          test "$(git -C "$source" rev-parse --show-toplevel)" = "$source"
+          test "$(git -C "$source" rev-parse --absolute-git-dir)" = "$source/.git"
+          test "$(git -C "$source" rev-parse --path-format=absolute --git-common-dir)" = "$source/.git"
+          test "$(git -C "$source" rev-parse --is-shallow-repository)" = false
           test "$(git -C "$source" remote get-url origin)" = "https://github.com/q5m-ai/erdos-193"
-          test -z "$(git -C "$source" status --porcelain)"
-          git -C "$source" fetch --force --prune origin '+refs/heads/main:refs/remotes/origin/main'
+          # Exactly one worktree, detached at the clone's current commit.
+          current=$(git -C "$source" rev-parse HEAD)
+          trees=$(git -C "$source" worktree list --porcelain)
+          test "$trees" = "$(printf 'worktree %s\nHEAD %s\ndetached' "$source" "$current")"
+          require_clean() {
+            local changes
+            changes=$(git -C "$source" status --porcelain --untracked-files=all --ignored)
+            test -z "$changes"
+          }
+          require_clean
+          git -C "$source" fetch --no-tags --no-recurse-submodules --refmap= origin '+refs/heads/main:refs/remotes/origin/main'
           test "$(git -C "$source" rev-parse refs/remotes/origin/main)" = "$GITHUB_SHA"
-          git -C "$source" checkout --detach --force "$GITHUB_SHA"
-          git -C "$source" clean -ffdx
+          git -C "$source" checkout --detach --no-overwrite-ignore "$GITHUB_SHA"
           test "$(git -C "$source" rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git -C "$source" rev-parse --is-shallow-repository)" = "false"
-          test -z "$(git -C "$source" status --porcelain)"
-      # Merge only in the coordinated handoff window after legacy jobs drain.
-      # The first deploy atomically adopts the matching existing owner.
+          test "$(git -C "$source" rev-parse --is-shallow-repository)" = false
+          require_clean
+      # Merge only in the coordinated handoff window after older jobs drain.
+      # Repeated adoption must match the existing production owner.
       - name: Plan YAML-owned production release
-        working-directory: /home/q5m/code/erdos-193
+        working-directory: ${{ env.PRODUCTION_SOURCE }}
         shell: bash
         run: q5m-lab project production plan --revision "$GITHUB_SHA" --json
       - name: Deploy and health-gate YAML-owned production release
-        working-directory: /home/q5m/code/erdos-193
+        working-directory: ${{ env.PRODUCTION_SOURCE }}
         shell: bash
         run: q5m-lab project production deploy --revision "$GITHUB_SHA" --adopt-existing --json
       - name: Report exact active release
         if: always()
-        working-directory: /home/q5m/code/erdos-193
+        # Explicit --service inspection does not require a usable source clone.
         shell: bash
         run: q5m-lab project production status --service erdos-193 --json

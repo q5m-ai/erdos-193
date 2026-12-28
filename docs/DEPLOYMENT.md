@@ -6,23 +6,21 @@ This repository owns the image, Compose metadata, health check, and trusted
 release workflow. The homelab repository owns runner installation, node policy,
 activation/rollback, reboot recovery, and Docker ingress enforcement.
 
-## YAML ownership cutover: prepared, not activated
+## Production source change: prepared, not activated
 
-This change follows homelab's current
-[production-adoption contract](https://github.com/q5m-ai/homelab/blob/main/node/PRODUCTION-ADOPTION.md).
-The operator confirmed q5m-lab 1.6.2 and generic production capability installed
-on all four nodes, with disposable adoption, healthy deploy, failure, rollback
-and recovery acceptance complete. Erdős needs no separate registration or
-hand-written binding: its committed project declaration owns the intent.
+Changing the source directory does not transfer production ownership. The
+[production-adoption contract](https://github.com/q5m-ai/homelab/blob/main/node/PRODUCTION-ADOPTION.md)
+binds the service to the canonical repository, not a checkout path. The
+committed project declaration owns the intent.
 
-**Before merging:** confirm the production runner is still online and idle, let
-any active legacy deployment finish, and make no further legacy dispatch. Then
-merge in one coordinated window with the existing workflow enabled. The first
-trusted `main` job runs `plan`, then `deploy --adopt-existing`; adoption and the
-new release occur under one guarded lifecycle lock. Matching repeated adoption
-is harmless, while conflicting ownership fails closed.
+**Before merging:** complete the [production source handoff](#production-source-handoff)
+under separate operator approval. Confirm an eligible production runner is online
+and idle, drain active jobs and prevent older workflows from running during the
+handoff. Merge only in the coordinated release window with the workflow enabled.
+The trusted `main` job runs `plan`, then `deploy --adopt-existing`. Matching
+repeated adoption is harmless, while conflicting ownership fails closed.
 
-The first deploy preserves service `erdos-193`, n03 placement, the Nginx/Compose
+The source change preserves service `erdos-193`, n03 placement, the Nginx/Compose
 runtime, fixed port `8193`, `erdos-193.q5m.ai` tunnel, active/rollback history and
 boot recovery. It neither migrates hosts nor creates a route. Before merging,
 report the verified target and checks and obtain explicit go-ahead. After merge,
@@ -102,8 +100,8 @@ Additional checks completed 2026-08-21:
   saved process lists on `q5m-dev`; port `8193` stopped while the canonical
   public exact release and all documented paths continued to pass.
 
-Every later trusted `main` push deploys and reports its own exact merge commit,
-so use the current owner's status and the public `/.q5m-release` response for
+A later trusted `main` push requests deployment of its exact merge commit.
+Use the current owner's status and the public `/.q5m-release` response for
 current identity rather than treating the initial cutover SHA as a floating
 version. After adoption, status is `q5m-lab project production status --service erdos-193
 --json`; do not invoke legacy mutating status.
@@ -118,15 +116,37 @@ repository permissions, production concurrency, a protected Environment hook,
 and a repository/branch/event guard. Pull-request code never reaches the
 self-hosted runner.
 
-The workflow checks out exact `GITHUB_SHA` with full reachable history and
-without retaining GitHub credentials. The production source policy rejects a
-shallow checkout or a source outside `/home/q5m`. Because this legacy runner's
-Actions workspace is under `/opt/q5m`, the workflow first requires the existing
-q5m-owned `/home/q5m/code/erdos-193` checkout to be clean, refreshes only its
-canonical HTTPS `main` ref, and detaches it at the exact SHA. Any dirty checkout,
-remote mismatch, or SHA mismatch fails before plan. From that canonical source
-it uses the YAML production entry point (not a validation shim
-followed by an independent legacy deployment):
+### Production source handoff
+
+The runner checks out the trusted `GITHUB_SHA` with full history and no retained
+GitHub credentials. Its Actions workspace is not the release source. Production
+requires a clean, full clone beneath `/home/q5m`, separate from the development
+inventory under `~/code`. The workflow neither provisions nor moves that clone.
+
+1. Before changing the source, verify the active release, rollback identity and
+   runner placement on n03. Confirm there is no queued or active deployment and
+   prevent concurrent dispatch. A missing runner is a separate release blocker.
+2. With explicit approval, provision the private, q5m-owned standalone clone at
+   `/home/q5m/.local/share/q5m-production-sources/erdos-193`. Require the exact
+   origin `https://github.com/q5m-ai/erdos-193`, full history, detached HEAD,
+   no linked worktrees or borrowed object store, and no tracked changes,
+   untracked or ignored files.
+   Do not symlink, reuse the developer checkout at `~/code/q5m-ai/erdos-193`,
+   or use a linked worktree. Preserve the previous dedicated source at
+   `~/code/erdos-193` until separately authorized retirement outside the scan.
+3. Confirm the new source and runner before authorizing merge: a `main` push
+   can deploy. Verify the public release marker and retained rollback after
+   activation. If preparation fails, stop and inspect the source; do not clean
+   it or fall back to a development tree. Reverting the workflow requires the
+   old source at its previous path and another coordinated window. This is
+   separate from rolling back an application release.
+
+### Trusted release steps
+
+The workflow fetches only `main` into the dedicated clone, requires the fetched
+commit to equal `GITHUB_SHA` and checks it out detached without forcing or
+cleaning. Plan and deploy use that clone; the always-run read-only status step
+uses the explicit service name even when the clone is unavailable:
 
 ```sh
 q5m-lab project production plan --revision "$GITHUB_SHA" --json
@@ -136,8 +156,8 @@ q5m-lab project production status --service erdos-193 --json
 
 Plan failure prevents deploy. The project declaration selects and enforces the
 exact source, n03 host, existing hostname/tunnel, release-marker health and
-rollback contract. `--adopt-existing` explicitly transfers the matching legacy
-owner during this first deploy; it cannot overwrite a conflicting owner. No node
+rollback contract. `--adopt-existing` permits adoption of a matching legacy
+owner; it cannot overwrite a conflicting owner. No node
 override, missing-tool fallback, or direct `q5m-app` writer is permitted. Status is read-only and runs even after failure;
 it is not recovery. Local activation can succeed before public verification
 fails, so a failed job must not be described as automatic rollback.
