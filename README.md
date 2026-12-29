@@ -8,7 +8,7 @@ The construction is unconditional, formalized in Lean 4, and publicly posted as 
 
 - **Production site:** [erdos-193.q5m.ai](https://erdos-193.q5m.ai)
 - **Current paper:** [arXiv:2609.01766](https://arxiv.org/abs/2609.01766) · [PDF](https://arxiv.org/pdf/2609.01766) · [LaTeX source](paper/erdos193.tex)
-- **Lean theorem:** [`Hilbert193.erdos193_unconditional`](formal/Hilbert193/Hilbert193/Continuity.lean) · [formal proof guide](formal/Hilbert193/README.md)
+- **Lean theorems:** [`Hilbert193.erdos_193` (ℚ) and `erdos_193_real` (ℝ)](formal/Hilbert193/Hilbert193/Erdos193.lean) · [original coordinate theorem](formal/Hilbert193/Hilbert193/Continuity.lean) · [formal proof guide](formal/Hilbert193/README.md)
 - **Minimal constructor:** [`viz/gaussian_walk.py`](viz/gaussian_walk.py)
 - **Executable finite checks:** [`viz/gaussian_walk_demo.py`](viz/gaussian_walk_demo.py) · [run in the browser](https://erdos-193.q5m.ai/demo.html)
 
@@ -52,12 +52,13 @@ A planar chord scaled by an integer gains twice that integer's two-adic valuatio
 
 ## Verify the formal proof
 
-The Lean package pins its Lean and Mathlib revisions.
+The Lean package pins its Lean and Mathlib revisions. See the [build guide](formal/Hilbert193/README.md) for the dependency cache and fresh kernel replay. The [affine bridge](formal/Hilbert193/Hilbert193/Affine.lean) converts the original integer equations to Mathlib geometry; the [explicit walk](formal/Hilbert193/Hilbert193/Walk.lean) has infinite range and avoids collinearity at arbitrary distinct indices.
 
 ```bash
 cd formal/Hilbert193
 lake build
 lake env lean Hilbert193/AxiomAudit.lean
+lake env leanchecker --verbose Hilbert193
 ```
 
 The axiom audit reports only Mathlib's standard `propext`, `Classical.choice`, and `Quot.sound`; the main theorem uses no project-specific axioms or unfinished placeholders.

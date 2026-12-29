@@ -1,0 +1,7 @@
+{
+  "challenge_module": "Hilbert193.Challenge",
+  "solution_module": "Hilbert193.Erdos193",
+  "theorem_names": ["Hilbert193.erdos_193", "Hilbert193.erdos_193_real"],
+  "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"],
+  "enable_nanoda": true
+}

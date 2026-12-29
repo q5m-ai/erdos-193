@@ -17,6 +17,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Mathlib v4.33.0 predates the move off the old Azure endpoint.
+      MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4-master
+      LEAN_NUM_THREADS: 3
     steps:
       - uses: actions/checkout@v5
       - name: Build formal proof
@@ -25,6 +29,19 @@ jobs:
           lake-package-directory: formal/Hilbert193
           auto-config: false
           build: true
-      - name: Report theorem axioms
+      - name: Check expanded statements and reject unexpected axioms
         working-directory: formal/Hilbert193
-        run: lake env lean Hilbert193/AxiomAudit.lean
+        shell: bash
+        run: |
+          lake env lean Hilbert193/AxiomAudit.lean | tee "$RUNNER_TEMP/axioms.log"
+          awk '
+            NR == FNR { if ($1 == "#print" && $2 == "axioms") expected["\047" $3 "\047"] = 1; next }
+            $1 in expected && / depends on axioms: \[propext(, Classical.choice, Quot.sound)?\]$/ {
+              delete expected[$1]; next
+            }
+            { print "Unexpected audit output:", $0; exit 1 }
+            END { for (name in expected) { print "Missing audit:", name; exit 1 } }
+          ' Hilbert193/AxiomAudit.lean "$RUNNER_TEMP/axioms.log"
+      - name: Replay project modules in the Lean kernel
+        working-directory: formal/Hilbert193
+        run: lake env leanchecker --verbose Hilbert193
