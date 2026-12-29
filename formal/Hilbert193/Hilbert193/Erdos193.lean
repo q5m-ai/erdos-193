@@ -4,10 +4,11 @@ import Mathlib.Data.Real.Basic
 /-!
 # Erdős 193 in the language of affine geometry
 
-The two predicates and the rational statement follow Google DeepMind's
-`FormalConjectures/ErdosProblems/193.lean` (Formal Conjectures Authors,
-Apache-2.0, revision d3b74b2516d5aff14ed558968a7459b6718af234). We use a
-separate namespace, without importing any conjectures or their metadata.
+Statement attribution: the predicates and rational statement are adapted from
+Google DeepMind's `FormalConjectures/ErdosProblems/193.lean` at revision
+d3b74b2516d5aff14ed558968a7459b6718af234, Copyright 2026 The Formal Conjectures
+Authors, Apache-2.0 (see `LICENSE-FormalConjectures.txt`). We use a separate
+namespace and supply proofs here, without importing conjectures or their metadata.
 
 The only construction-specific input to either final proof is the historical
 `erdos193_unconditional`. In fact, even injectivity follows from its conclusion.
@@ -22,7 +23,7 @@ def IsSWalk {V : Type*} [AddCommGroup V] (S : Set V) (a : ℕ → V) : Prop :=
   ∀ n, a (n + 1) - a n ∈ S
 
 /-- Three pairwise distinct members of the set on one affine line. -/
-def HasCollinearTriple (R : Type*) {V : Type*} [DivisionRing R] [AddCommGroup V]
+def HasCollinearTriple (R) {V : Type*} [DivisionRing R] [AddCommGroup V]
     [Module R V] (A : Set V) : Prop :=
   ∃ x ∈ A, ∃ y ∈ A, ∃ z ∈ A, x ≠ y ∧ y ≠ z ∧ x ≠ z ∧ Collinear R ({x, y, z} : Set V)
 
